@@ -1,7 +1,6 @@
 """Configuration, attempt history and scientific assessment for the Katowice lab."""
 from datetime import date
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,7 +12,7 @@ import rasterio
 from . import database as db
 from .audit import finish_operation, start_operation
 from .common import canonical, digest, file_hash, now, read_json, write_json
-from .insar_backends import GRAPHS, WAVELENGTH_M, artifact_stamp, bursts, products, snap, tree_stamps
+from .insar_backends import GRAPHS, WAVELENGTH_M, artifact_stamp, bursts, products, replace_with_retry, snap, tree_stamps
 from .planning import environment
 from .runner import event
 
@@ -193,7 +192,7 @@ def finalize_manifest(path, value):
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.partial")
     try:
         write_json(temp, value)
-        os.replace(temp, path)
+        replace_with_retry(temp, path)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -355,7 +354,7 @@ def execute(c, member, runtime, workspace, reason):
             row.update(artifact_stamp(row["path"]))
         receipt.update(request_id=request, attempt_id=attempt)
         write_json(staging / "receipt.json", receipt)
-        os.replace(staging, target)
+        replace_with_retry(staging, target)
         with c:
             # Native ASF requests bind planned granules to the actual geocoded inputs in the receipt.
             for role, item in receipt["layers"].items():

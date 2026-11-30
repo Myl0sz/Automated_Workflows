@@ -1,10 +1,11 @@
 """SNAP and burst processing stages for the Katowice pair."""
 from datetime import date
+import os
 from pathlib import Path
 import re
 import subprocess
-from tempfile import TemporaryDirectory
-from time import monotonic
+from tempfile import mkdtemp
+from time import monotonic, sleep
 
 import numpy as np
 import rasterio
@@ -51,6 +52,43 @@ def tree_stamps(directory):
             for p in sorted(directory.rglob("*")) if p.is_file() and p.name != "checkpoint.json"}
 
 
+def replace_with_retry(source, destination):
+    # Windows can briefly deny a move while a scanner or indexer has a handle open.
+    for delay in (0.1, 0.25, 0.5, 1.0, 2.0, 4.0, None):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError as exc:
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            sleep(delay)
+
+
+def snap_checkpoint(parent, key, expected, execute):
+    """Keep SNAP files where GPT wrote them and publish a checksum marker last."""
+    parent.mkdir(parents=True, exist_ok=True)
+    dest = parent / digest(key)[:24]
+    for candidate in (dest, *sorted(parent.glob(f"{dest.name}-*"))):
+        try:
+            checksums = read_json(candidate / "checkpoint.json")
+            if all((candidate / file).is_file() for file in expected) and checksums == tree_stamps(candidate):
+                return candidate, "reused"
+        except (OSError, ValueError):
+            continue
+    try:
+        dest.mkdir()
+    except FileExistsError:
+        # Retain incomplete and damaged directories for inspection.
+        dest = Path(mkdtemp(dir=parent, prefix=f"{dest.name}-"))
+    execute(dest)
+    if missing := [file for file in expected if not (dest / file).is_file()]:
+        raise RuntimeError(f"{parent.name} did not create {missing}")
+    marker = parent / f".{dest.name}.checkpoint.partial"
+    write_json(marker, tree_stamps(dest))
+    replace_with_retry(marker, dest / "checkpoint.json")
+    return dest, "ran"
+
+
 def band_names(path):
     from xml.etree import ElementTree
     names = [node.text for node in ElementTree.parse(path).iter() if node.tag.split("}")[-1] == "BAND_NAME"]
@@ -74,27 +112,7 @@ def snap(spec, inputs, output, cache, log):
 
     def checkpoint(name, key, expected, execute, **details):
         started = monotonic()
-        parent = cache / name
-        parent.mkdir(parents=True, exist_ok=True)
-        dest = parent / digest(key)[:24]
-        state = "reused"
-        try:
-            verified = read_json(dest / "checkpoint.json") == tree_stamps(dest)
-            verified &= all((dest / file).is_file() for file in expected)
-        except (OSError, ValueError):
-            verified = False
-        if not verified:
-            state = "ran"
-            with TemporaryDirectory(dir=parent, prefix=".partial-") as scratch:
-                scratch = Path(scratch)
-                execute(scratch)
-                if missing := [file for file in expected if not (scratch / file).is_file()]:
-                    raise RuntimeError(f"{name} did not create {missing}")
-                write_json(scratch / "checkpoint.json", tree_stamps(scratch))
-                if dest.exists():
-                    # Invalid contents are isolated from future cache lookups.
-                    dest.rename(dest.with_name(f"invalid-{dest.name}-{scratch.name.lstrip('.')}"))
-                scratch.rename(dest)
+        dest, state = snap_checkpoint(cache / name, key, expected, execute)
         stage = {"stage": name, "state": state, "seconds": round(monotonic() - started, 3), **details}
         stages.append(stage)
         event(log, **stage)

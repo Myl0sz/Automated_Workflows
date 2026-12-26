@@ -1,0 +1,6 @@
+*
+!*/
+!.gitignore
+!*.ipynb
+!*.pdf
+*.data

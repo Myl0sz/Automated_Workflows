@@ -1,0 +1,10 @@
+Lab08 - SQLite Query 1, southwest analysis
+
+attempt_id                                 backend  reference   secondary   assessment_id  minimum_coherence  usable_pixels  outcome
+attempt-ef15f4b217aa485abc4ef5b8f477c2c3   snap     2019-12-08  2019-12-20  17             0.05               103524        accepted
+attempt-8cf5ac6805f5485e812083bf96e66b9d   snap     2019-12-20  2020-01-01  18             0.05               103309        accepted
+attempt-ef15f4b217aa485abc4ef5b8f477c2c3   snap     2019-12-08  2019-12-20  19             0.55               65702         accepted
+
+The analysis AOI and geometry come from katowice_southwest_analysis.json.
+For the December pair, raising minimum coherence from 0.05 to 0.55 reduced
+usable pixels from 103524 to 65702 (37822 fewer pixels).
